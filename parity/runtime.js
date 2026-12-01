@@ -1,6 +1,7 @@
 import {clone,projectContentVersion} from '../protection/core.js';
 import {openEditorDraft,retainEditorDraft,hasEditorChanges,confirmEditorDraft,syncEditorVersionRuntime} from './editor-drafts.js';
 import {createEditorProtection} from './editor-protection.js';
+import {createPartsTyping} from './parts-typing.js';
 import {t} from '../localization/shared.js';
 import {receiveFilePreparation} from './incoming-file.js';
 
@@ -10,6 +11,9 @@ export function createEditorRuntime(c){
  let working=null,busy=false,generation=0;
  const saved=()=>c.getState().speeches.find(doc=>doc.id===c.rt.speechId);
  const getEditor=()=>c.rt.view==='editor'&&working?.id===c.rt.speechId?working:null;
+ const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+ const btn=(action,label,name='',cls='',extra='')=>SPLocale.h`<button type="button" class="btn ${cls}" data-action="${action}" ${extra}>${name?c.icon(name):''}<span>${esc(label)}</span></button>`;
+ const partsTyping=createPartsTyping({rt:c.rt,$:c.$,getState:c.getState,getEditor,icon:c.icon,btn,esc,persist:c.persist,syncCurrent:c.syncCurrent,Delta:c.Delta,participantName:c.participantName,isPart:c.isPart,hasModal:()=>!!c.rt.modal||!!document.querySelector('#overlays .modal-backdrop,.editor-find-open')});
  const protection=createEditorProtection({getState:c.getState,getDocument:getEditor,isDirty:()=>!!getEditor()&&!!saved()&&hasEditorChanges(saved(),working),readStatus:()=>JSON.parse(c.getDrive()?.driveStatus?.()||'{}'),readReceipt:()=>JSON.parse(c.getDrive()?.driveBackupIndex?.()||'{}'),icon:c.icon});
  const restore=(target,value)=>{for(const key of Object.keys(target))delete target[key];Object.assign(target,clone(value));projectContentVersion(target);};
  function retain(){if(getEditor()&&saved())retainEditorDraft(c.getState(),saved(),working);}
@@ -35,6 +39,7 @@ export function createEditorRuntime(c){
  }
  function mountEditor(){
   if(!getEditor())return;const header=c.$('.editor-top');if(!header)return;
+  partsTyping.attachEditor(c.rt.q);partsTyping.renderPartsBar();
   const name=header.querySelector('.editor-name .name');if(name)name.textContent=protection.text('editor');
   let row=header.querySelector('.editor-protection');if(!row){row=document.createElement('div');row.className='editor-protection';
    const local=c.$('#saveStatus')||document.createElement('span');local.id='saveStatus';local.className='save-status';local.setAttribute('role','status');local.setAttribute('aria-live','polite');
@@ -147,5 +152,5 @@ export function createEditorRuntime(c){
   action.innerHTML=c.icon('PenLine');const label=document.createElement('span');label.textContent=t('Abrir no editor');action.append(label);
   banner.append(message,action);paper.parentElement.insertBefore(banner,paper);
  }
- return {getEditor,editorState,hasOpenEditorChanges,prepareSave,retain,observeSave,notifyDrive,mountEditor,updateSaveButton,navigate,confirm,versionSnapshot,versionChanged,versionRollback,saveAgendaDate,commitRestore,syncReaderDraftNotice,receiveFile:()=>receiveFilePreparation({...c,navigate}),mark:protection.mark};
+ return {getEditor,editorState,hasOpenEditorChanges,prepareSave,retain,observeSave,notifyDrive,mountEditor,updateSaveButton,navigate,confirm,versionSnapshot,versionChanged,versionRollback,saveAgendaDate,commitRestore,syncReaderDraftNotice,receiveFile:()=>receiveFilePreparation({...c,navigate}),mark:protection.mark,renderPartsBar:()=>partsTyping.renderPartsBar(),toggleActiveSpeaker:(id,refreshFn)=>partsTyping.toggleActiveSpeaker(id,refreshFn),tagPasteDelta:delta=>partsTyping.tagPasteDelta(delta),syncTypingCursor:()=>partsTyping.syncCursor(),onClearSelection:()=>partsTyping.onClearSelection(),onParticipantRemoved:id=>partsTyping.onParticipantRemoved(id),resetActiveSpeaker:()=>partsTyping.reset()};
 }
