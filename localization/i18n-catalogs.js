@@ -6210,3 +6210,7 @@ for(const [source,en,es,ja] of appleSheetCopy){
  catalogs.es[source]=es;
  catalogs.ja[source]=ja;
 }
+
+Object.assign(catalogs.en,{"Selecione um trecho ou toque no participante":"Select text or tap a participant","Digitando como:":"Typing as:","Adicionar ou gerenciar participantes":"Add or manage participants","Toque para adicionar participante":"Tap to add participant","Digitar como":"Type as","Parar de digitar como":"Stop typing as"});
+Object.assign(catalogs.es,{"Selecione um trecho ou toque no participante":"Selecciona un tramo o toca un participante","Digitando como:":"Escribiendo como:","Adicionar ou gerenciar participantes":"Añadir o gestionar participantes","Toque para adicionar participante":"Toca para añadir participante","Digitar como":"Escribir como","Parar de digitar como":"Dejar de escribir como"});
+Object.assign(catalogs.ja,{"Selecione um trecho ou toque no participante":"範囲を選択するか参加者をタップ","Digitando como:":"入力中:","Adicionar ou gerenciar participantes":"参加者を追加・管理","Toque para adicionar participante":"タップして参加者を追加","Digitar como":"発言者として入力:","Parar de digitar como":"入力を解除:"});
