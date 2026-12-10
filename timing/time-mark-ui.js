@@ -2,22 +2,58 @@ import {TIME_MARK_ATTRIBUTE,TIME_POINT_ATTRIBUTE,parseTimeMark,timeMarkValue,for
 import {estimateRhythms} from './rhythm-core.js';
 export function createTimeMarkUI(c){
  const {$,rt}=c;
- let editorLayer=null,readerLayer=null,readerRows=[],selected=null,current=null,chosen=null,boundQ=null,observer=null,readerObserver=null,observedReader=null,frame=0,scrollFrame=0,modalCtx=null,pendingApply=false,switching=false,pressTimer=0,pressOrigin=null,suppressClick=false;
+ let editorLayer=null,readerRows=[],selected=null,current=null,chosen=null,boundQ=null,observer=null,readerObserver=null,observedReader=null,frame=0,scrollFrame=0,modalCtx=null,pendingApply=false,switching=false,pressTimer=0,pressOrigin=null,suppressClick=false;
+ const recordsByDoc=new Map();
  const selector='[data-speech-time-point],[data-speech-time]';
  const put=(node,key,value)=>{if(node.dataset[key]!==value)node.dataset[key]=value;};
  const escText=value=>c.esc?c.esc(value):String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
  const savedMode=()=>{const mode=c.getState()?.settings?.timeMarkMode;return mode==='rhythm'||mode==='manual'?mode:'';};
+ const docKey=doc=>doc?`${doc.id}|${doc.activeVersionId||''}`:'';
+ function sessionFor(doc){
+  const key=docKey(doc);if(!key)return null;
+  let s=recordsByDoc.get(key);
+  if(!s){s={sessionId:null,hasActiveRun:false,frozen:false,lastElapsed:0,activeKey:null,activeSeconds:null,lastPage:0,locked:new Map(),seenBelowTop:new Set()};recordsByDoc.set(key,s);}
+  return s;
+ }
+ function clearSession(s){
+  if(!s)return;
+  s.sessionId=null;s.hasActiveRun=false;s.frozen=false;s.lastElapsed=0;s.activeKey=null;s.activeSeconds=null;
+  s.locked.clear();s.seenBelowTop.clear();
+ }
+ function snapshot(expected,elapsed){
+  const safeElapsed=Math.max(0,Number(elapsed)||0),result=compareTimeMark(expected,safeElapsed),delta=Math.round(result.difference);
+  const diff=result.state==='on-time'?'✓':(delta<0?'−':'+')+(Math.abs(delta)>99?Math.round(Math.abs(delta)/60)+'m':Math.abs(delta)+'s');
+  return {expected,elapsed:safeElapsed,state:result.state,delta,diff,colors:timeMarkColors(result.state,result.intensity)};
+ }
  function rowIndex(q,row){
   let at=row.position;
   if(row.attribute===TIME_MARK_ATTRIBUTE){const [,offset]=q.getLine(at);at-=offset;}
   return Math.max(0,Math.min(at,q.getLength()-1));
  }
- function neutral(row){put(row.badge,'timeLabel',formatTimeMark(row.seconds));put(row.badge,'timeState','neutral');row.badge.title=c.t('Tempo previsto:')+' '+formatTimeMark(row.seconds);}
+ function neutral(row,interactive=false){
+  put(row.badge,'timeLabel',formatTimeMark(row.seconds));
+  put(row.badge,'timeState','neutral');
+  delete row.badge.dataset.timeLocked;delete row.badge.dataset.timeLive;
+  row.badge.style.removeProperty('--time-background');row.badge.style.removeProperty('--time-foreground');
+  row.badge.title=c.t('Tempo previsto:')+' '+formatTimeMark(row.seconds);
+  if(interactive){row.badge.removeAttribute('aria-pressed');row.badge.setAttribute('aria-label',c.t('Tempo previsto:')+' '+formatTimeMark(row.seconds));}
+ }
+ function paintRow(row,snap,{live=false,locked=false}={}){
+  put(row.badge,'timeLabel',formatTimeMark(row.seconds)+' '+snap.diff);
+  put(row.badge,'timeState',snap.state);
+  if(locked){put(row.badge,'timeLocked','true');delete row.badge.dataset.timeLive;row.badge.setAttribute('aria-pressed','true');}
+  else if(live){put(row.badge,'timeLive','true');delete row.badge.dataset.timeLocked;row.badge.setAttribute('aria-pressed','false');}
+  else{delete row.badge.dataset.timeLive;delete row.badge.dataset.timeLocked;row.badge.setAttribute('aria-pressed','false');}
+  row.badge.style.setProperty('--time-background',snap.colors.background);
+  row.badge.style.setProperty('--time-foreground',snap.colors.foreground);
+  row.badge.title='Previsto '+formatTimeMark(row.seconds)+' · cronômetro '+formatTimeMark(Math.floor(snap.elapsed))+' · diferença '+snap.delta+' segundos';
+  row.badge.setAttribute('aria-label',(locked?c.t('Tempo registrado:'):c.t('Tempo previsto:'))+' '+formatTimeMark(row.seconds)+' '+snap.diff+(locked?'':' · '+c.t('Toque para registrar esta marca')));
+ }
  function layer(parent,kind){parent.querySelector('.time-mark-layer')?.remove();const node=document.createElement('div');node.className='time-mark-layer time-mark-layer-'+kind;parent.append(node);return node;}
  function badge(container,seconds,editable){
-  const node=document.createElement(editable?'button':'span');node.className='time-mark-badge';
-  if(editable){node.type='button';node.setAttribute('aria-label',c.t('Editar referência de tempo')+' '+formatTimeMark(seconds));}
-  else node.setAttribute('aria-hidden','true');
+  const node=document.createElement(editable?'button':'button');node.className=editable?'time-mark-badge':'time-mark-badge time-mark-reader-badge';node.type='button';
+  if(editable)node.setAttribute('aria-label',c.t('Editar referência de tempo')+' '+formatTimeMark(seconds));
+  else node.setAttribute('aria-label',c.t('Tempo previsto:')+' '+formatTimeMark(seconds));
   container.append(node);return node;
  }
  function showRemoval(){
@@ -104,6 +140,7 @@ export function createTimeMarkUI(c){
   if(attribute===TIME_MARK_ATTRIBUTE)q.formatLine(at,1,attribute,String(seconds),'user');else q.formatText(at,length,attribute,pointValue,'user');
   q.history.cutoff();q.focus({preventScroll:true});q.setSelection(index,0,'silent');rt.selection={index,length:0};
   const el=document.querySelector('.editor-scroll');if(el&&ctx.scroll!==undefined)el.scrollTop=ctx.scroll;
+  recordsByDoc.delete(docKey(c.getActive()));
   if(c.persist(true)!==false)globalThis.SePrepareMetrics?.used('tempo','salvar_marca',{modo:labelKey==='Tempo até esta linha:'?'ritmo':'manual'});
   chosen={position:at,length,attribute,seconds,value:pointValue};showRemoval();refreshEditor();
   c.toast(c.t(labelKey)+' '+formatTimeMark(seconds));return true;
@@ -115,6 +152,7 @@ export function createTimeMarkUI(c){
   else q.formatText(row.position,row.length,row.attribute,false,'user');
   q.history.cutoff();
   if(ctx)restore(ctx);
+  recordsByDoc.delete(docKey(c.getActive()));
   chosen=null;showRemoval();c.persist(true);refreshEditor();return true;
  }
  function openModePicker(options={}){
@@ -204,30 +242,165 @@ export function createTimeMarkUI(c){
  for(const type of ['pointerup','pointercancel'])document.addEventListener(type,event=>{if(pressOrigin&&!samePointer(event))return;clearPress();if(suppressClick)setTimeout(()=>{suppressClick=false;},350);},true);
  document.addEventListener('click',event=>{if(suppressClick&&(event.target.closest?.('#editorTimeAction')||event.target.classList?.contains('modal-backdrop'))){event.preventDefault();event.stopImmediatePropagation();suppressClick=false;}},true);
  document.addEventListener('contextmenu',event=>{const button=event.target.closest?.('#editorTimeAction');if(!button||rt.view!=='editor')return;event.preventDefault();if(!suppressClick&&!rt.modal)openModePicker({pendingApply:false});});
- function anchorRect(node){const walker=document.createTreeWalker(node,4),text=walker.nextNode();if(!text)return node.getBoundingClientRect();const range=document.createRange();range.setStart(text,0);range.setEnd(text,Math.min(1,text.length));return range.getBoundingClientRect();}
+ function hostBlock(node,root){
+  if(node.matches('p,blockquote,li,h1,h2,h3,h4,h5,h6'))return node;
+  const block=node.closest('blockquote,p,li,h1,h2,h3,h4,h5,h6');
+  if(block&&block!==root&&root.contains(block))return block;
+  let cur=node;
+  while(cur&&cur.parentElement&&cur.parentElement!==root)cur=cur.parentElement;
+  return cur&&cur!==root&&root.contains(cur)?cur:root;
+ }
+ function lockRow(session,row,elapsed){
+  const snap=snapshot(row.seconds,elapsed);
+  session.locked.set(row.key,snap);
+  return snap;
+ }
+ function lockByTap(row){
+  const doc=c.getActive(),session=sessionFor(doc);
+  if(!doc||!session||session.frozen||!(doc.timer?.running||doc.timer?.elapsedMs>0))return;
+  if(session.locked.has(row.key))return;
+  const elapsed=c.elapsed()/1000;
+  session.lastElapsed=elapsed;
+  const snap=lockRow(session,row,elapsed);
+  paintRow(row,snap,{locked:true,live:false});
+  if(current===row)current=null;
+  if(session.activeKey===row.key){session.activeKey=null;session.activeSeconds=null;}
+  tick();
+ }
  function readerRender(){
   const root=$('#readerText'),parent=root?.closest('.reader-paper');if(!root||!parent)return;
   if(observedReader!==root){readerObserver?.disconnect();observedReader=root;readerObserver=new ResizeObserver(schedule);readerObserver.observe(root);}
-  const nodes=[...root.querySelectorAll(selector)].filter(node=>parseTimeMark(node.getAttribute('data-speech-time-point')??node.getAttribute('data-speech-time'))!==null);
-  const visible=c.getActive()?.read?.showTimeMarks!==false;root.classList.toggle('has-time-points',visible&&!!nodes.length);
-  readerLayer=layer(parent,'reader');readerLayer.style.right=Math.max(0,parent.getBoundingClientRect().right-root.getBoundingClientRect().right)+'px';
-  readerLayer.hidden=!visible;readerRows=[];current=null;
-  if(visible){const top=parent.getBoundingClientRect().top;for(const node of nodes){const seconds=parseTimeMark(node.getAttribute('data-speech-time-point')??node.getAttribute('data-speech-time')),b=badge(readerLayer,seconds,false),row={node,badge:b,seconds};neutral(row);b.style.top=Math.max(0,anchorRect(node).top-top)+'px';readerRows.push(row);}}
-  locate();tick();
+  parent.querySelector('.time-mark-layer-reader')?.remove();
+  root.querySelectorAll('.time-mark-row').forEach(el=>el.remove());
+  root.querySelectorAll('.has-time-mark-after').forEach(el=>el.classList.remove('has-time-mark-after'));
+  root.querySelectorAll('.has-time-mark-inside').forEach(el=>el.classList.remove('has-time-mark-inside'));
+  root.classList.remove('has-time-points');
+  const doc=c.getActive(),session=sessionFor(doc),page=doc?.layout==='pages'?rt.page:0;
+  if(doc?.layout==='pages'&&session){
+   if(session.hasActiveRun&&doc.timer?.running&&page>session.lastPage&&session.activeKey&&!session.locked.has(session.activeKey)&&session.activeSeconds!==null){
+    session.locked.set(session.activeKey,snapshot(session.activeSeconds,c.elapsed()/1000));
+    session.activeKey=null;session.activeSeconds=null;
+   }
+   session.lastPage=page;
+  }
+  const visible=doc?.read?.showTimeMarks!==false;
+  readerRows=[];current=null;selected=null;
+  if(visible){
+   const seenPoints=new Set(),groups=new Map();
+   let idx=0;
+   for(const node of root.querySelectorAll(selector)){
+    const raw=node.getAttribute('data-speech-time-point')??node.getAttribute('data-speech-time');
+    const seconds=parseTimeMark(raw);
+    if(seconds===null)continue;
+    if(raw.includes('@')){if(seenPoints.has(raw))continue;seenPoints.add(raw);}
+    const key=`${page}:${raw.includes('@')?raw:`${raw}#${idx++}`}`;
+    const host=hostBlock(node,root);
+    if(!groups.has(host))groups.set(host,[]);
+    groups.get(host).push({node,seconds,key});
+   }
+   for(const [host,items] of groups){
+    const rowEl=document.createElement('div');rowEl.className='time-mark-row';
+    if(host===root)root.append(rowEl);
+    else if(host.tagName==='LI'){host.append(rowEl);host.classList.add('has-time-mark-inside');}
+    else{host.after(rowEl);host.classList.add('has-time-mark-after');}
+    for(const item of items){
+     const b=badge(rowEl,item.seconds,false),row={node:item.node,badge:b,rowEl,seconds:item.seconds,key:item.key};
+     neutral(row,true);
+     b.addEventListener('click',()=>lockByTap(row));
+     readerRows.push(row);
+    }
+   }
+  }
+  tick();
  }
  function visibleTop(){const topBar=document.querySelector('.reader-top');if(!topBar)return 0;const pos=globalThis.getComputedStyle?.(topBar)?.position;if(pos!=='sticky'&&pos!=='fixed')return 0;const box=topBar.getBoundingClientRect();return box.height>0&&box.bottom>0?box.bottom:0;}
- function locate(){const topEdge=visibleTop(),bottomEdge=innerHeight;selected=null;for(const row of readerRows){if(!row.node.isConnected)continue;const rect=anchorRect(row.node),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;if(lineBottom>=topEdge&&rect.top<=bottomEdge){selected=row;break;}}}
- function tick(){
-  if(rt.view!=='reader')return;if(c.getActive()?.read?.showTimeMarks===false)return;
-  locate();if(!selected){if(current)neutral(current);current=null;return;}
-  const doc=c.getActive();if(current&&current!==selected)neutral(current);current=selected;if(!(doc.timer.running||doc.timer.active||doc.timer.elapsedMs>0)){neutral(current);return;}
-  const elapsed=c.elapsed()/1000,result=compareTimeMark(current.seconds,elapsed),delta=Math.round(result.difference),diff=result.state==='on-time'?'✓':(delta<0?'−':'+')+(Math.abs(delta)>99?Math.round(Math.abs(delta)/60)+'m':Math.abs(delta)+'s');
-  put(current.badge,'timeLabel',formatTimeMark(current.seconds)+' '+diff);put(current.badge,'timeState',result.state);
-  const colors=timeMarkColors(result.state,result.intensity);
-  current.badge.style.setProperty('--time-background',colors.background);current.badge.style.setProperty('--time-foreground',colors.foreground);
-  current.badge.title='Previsto '+formatTimeMark(current.seconds)+' · cronômetro '+formatTimeMark(Math.floor(elapsed))+' · diferença '+delta+' segundos';
+ function rowRect(row){return row.badge.getBoundingClientRect();}
+ function locateFirstVisible(topEdge=visibleTop(),bottomEdge=innerHeight){
+  for(const row of readerRows){
+   if(!row.badge.isConnected)continue;
+   const rect=rowRect(row),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;
+   if(lineBottom>=topEdge&&rect.top<=bottomEdge)return row;
+  }
+  return null;
  }
- window.addEventListener('scroll',()=>{if(rt.view!=='reader'||scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;locate();tick();});},{passive:true});
+ function tick(){
+  if(rt.view!=='reader')return;
+  const doc=c.getActive(),session=sessionFor(doc),timer=doc?.timer||{};
+  if(!doc||!session)return;
+  const visible=doc.read?.showTimeMarks!==false;
+  const elapsed=c.elapsed()/1000;
+  const isReset=!!timer.active&&!timer.running&&!(timer.elapsedMs>0);
+  if(isReset){
+   if(session.locked.size||session.frozen||session.hasActiveRun||session.lastElapsed>0)clearSession(session);
+   current=null;selected=null;
+   if(!visible)return;
+   for(const row of readerRows)neutral(row,true);
+   selected=locateFirstVisible();current=selected;
+   if(current)paintRow(current,snapshot(current.seconds,0),{live:false,locked:false});
+   return;
+  }
+  if(timer.running){
+   if(session.frozen||(timer.sessionStartedAt&&session.sessionId&&timer.sessionStartedAt!==session.sessionId)||(!session.hasActiveRun&&session.locked.size>0&&elapsed<1)){
+    clearSession(session);
+   }
+   if(!session.sessionId)session.sessionId=timer.sessionStartedAt||Date.now();
+   session.hasActiveRun=true;session.frozen=false;session.lastElapsed=elapsed;
+   if(!visible)return;
+   const topEdge=visibleTop(),bottomEdge=innerHeight;
+   for(const row of readerRows){
+    if(session.locked.has(row.key)){paintRow(row,session.locked.get(row.key),{locked:true,live:false});continue;}
+    if(!row.badge.isConnected)continue;
+    const rect=rowRect(row);
+    if(rect.bottom>=topEdge)session.seenBelowTop.add(row.key);
+    else if(row===current||session.seenBelowTop.has(row.key)){
+     const snap=lockRow(session,row,elapsed);
+     paintRow(row,snap,{locked:true,live:false});
+    }
+   }
+   selected=null;
+   for(const row of readerRows){
+    if(session.locked.has(row.key)||!row.badge.isConnected)continue;
+    const rect=rowRect(row),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;
+    if(lineBottom>=topEdge&&rect.top<=bottomEdge){selected=row;break;}
+   }
+   for(const row of readerRows){
+    if(!session.locked.has(row.key)&&row!==selected)neutral(row,true);
+   }
+   current=selected;session.activeKey=current?.key||null;session.activeSeconds=current?current.seconds:null;
+   if(current)paintRow(current,snapshot(current.seconds,elapsed),{live:true,locked:false});
+   return;
+  }
+  if(timer.elapsedMs>0){
+   session.hasActiveRun=true;session.frozen=false;session.lastElapsed=elapsed;
+   if(!visible)return;
+   for(const row of readerRows){
+    if(session.locked.has(row.key))paintRow(row,session.locked.get(row.key),{locked:true,live:false});
+   }
+   let pausedRow=session.activeKey?readerRows.find(r=>r.key===session.activeKey&&!session.locked.has(r.key)):null;
+   if(!pausedRow&&!session.activeKey){
+    pausedRow=readerRows.find(r=>!session.locked.has(r.key)&&r.badge.isConnected&&(()=>{const rect=rowRect(r),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;return lineBottom>=visibleTop()&&rect.top<=innerHeight;})())||null;
+    if(pausedRow){session.activeKey=pausedRow.key;session.activeSeconds=pausedRow.seconds;}
+   }
+   for(const row of readerRows){
+    if(!session.locked.has(row.key)&&row!==pausedRow)neutral(row,true);
+   }
+   current=pausedRow;
+   if(pausedRow)paintRow(pausedRow,snapshot(pausedRow.seconds,elapsed),{live:false,locked:false});
+   return;
+  }
+  if(session.hasActiveRun){
+   if(session.activeKey&&!session.locked.has(session.activeKey)&&session.activeSeconds!==null){
+    session.locked.set(session.activeKey,snapshot(session.activeSeconds,session.lastElapsed));
+   }
+   session.frozen=true;session.hasActiveRun=false;session.activeKey=null;session.activeSeconds=null;current=null;selected=null;
+  }
+  if(!visible)return;
+  for(const row of readerRows){
+   if(session.frozen&&session.locked.has(row.key))paintRow(row,session.locked.get(row.key),{locked:true,live:false});
+   else neutral(row,true);
+  }
+ }
+ window.addEventListener('scroll',()=>{if(rt.view!=='reader'||scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;tick();});},{passive:true});
  window.addEventListener('resize',schedule,{passive:true});document.fonts?.ready.then(schedule);
  function handle(action,id){
   switch(action){

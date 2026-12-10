@@ -8,7 +8,7 @@ export function rhythmLabelStarts(runs,hasRhythms=false){
  return visible.filter(run=>{const key=run.rhythm?rhythmValue(run.rhythm):'',start=key!==previous;previous=key;return start;});
 }
 
-const ignored='.presenter-inline-notes,.speaker-label,.rhythm-reader-label,.ql-ui';
+const ignored='.presenter-inline-notes,.time-mark-row,.speaker-label,.rhythm-reader-label,.ql-ui';
 export const isRhythmText=node=>!!node.nodeValue?.trim()&&!node.parentElement?.closest(ignored);
 function firstText(element){
  const walker=element.ownerDocument.createTreeWalker(element,4);let node;
