@@ -12,20 +12,19 @@ export function createTimeMarkUI(c){
  function sessionFor(doc){
   const key=docKey(doc);if(!key)return null;
   let s=recordsByDoc.get(key);
-  if(!s){s={sessionId:null,hasActiveRun:false,frozen:false,lastElapsed:0,frozenElapsed:0,activeKey:null,activeSeconds:null,frozenActiveKey:null,frozenActiveSnap:null};recordsByDoc.set(key,s);}
+  if(!s){s={sessionId:null,hasActiveRun:false,frozen:false,lastElapsed:0,activeKey:null,activeSeconds:null,lastPage:0,locked:new Map(),seenBelowTop:new Set()};recordsByDoc.set(key,s);}
   return s;
  }
  function clearSession(s){
   if(!s)return;
-  s.sessionId=null;s.hasActiveRun=false;s.frozen=false;s.lastElapsed=0;s.frozenElapsed=0;
-  s.activeKey=null;s.activeSeconds=null;s.frozenActiveKey=null;s.frozenActiveSnap=null;
+  s.sessionId=null;s.hasActiveRun=false;s.frozen=false;s.lastElapsed=0;
+  s.activeKey=null;s.activeSeconds=null;s.locked.clear();s.seenBelowTop.clear();
  }
  function snapshot(expected,elapsed){
   const safeElapsed=Math.max(0,Number(elapsed)||0),result=compareTimeMark(expected,safeElapsed),delta=Math.round(result.difference);
   const diff=result.state==='on-time'?'✓':(delta<0?'−':'+')+(Math.abs(delta)>99?Math.round(Math.abs(delta)/60)+'m':Math.abs(delta)+'s');
   return {expected,elapsed:safeElapsed,state:result.state,delta,diff,colors:timeMarkColors(result.state,result.intensity)};
  }
- function reachedSnap(seconds){return snapshot(seconds,seconds);}
  function rowIndex(q,row){
   let at=row.position;
   if(row.attribute===TIME_MARK_ATTRIBUTE){const [,offset]=q.getLine(at);at-=offset;}
@@ -256,7 +255,14 @@ export function createTimeMarkUI(c){
   root.querySelectorAll('.has-time-mark-after').forEach(el=>el.classList.remove('has-time-mark-after'));
   root.querySelectorAll('.has-time-mark-inside').forEach(el=>el.classList.remove('has-time-mark-inside'));
   root.classList.remove('has-time-points');
-  const doc=c.getActive(),page=doc?.layout==='pages'?rt.page:0;
+  const doc=c.getActive(),session=sessionFor(doc),page=doc?.layout==='pages'?rt.page:0;
+  if(doc?.layout==='pages'&&session){
+   if(session.hasActiveRun&&doc.timer?.running&&page>session.lastPage&&session.activeKey&&!session.locked.has(session.activeKey)&&session.activeSeconds!==null){
+    session.locked.set(session.activeKey,snapshot(session.activeSeconds,c.elapsed()/1000));
+    session.activeKey=null;session.activeSeconds=null;
+   }
+   session.lastPage=page;
+  }
   const visible=doc?.read?.showTimeMarks!==false;
   readerRows=[];current=null;selected=null;
   if(visible){
@@ -293,9 +299,10 @@ export function createTimeMarkUI(c){
   const rect=rowRect(row),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;
   return lineBottom>=topEdge&&rect.top<=bottomEdge;
  }
- function locateFirstVisible(minSeconds=-1,topEdge=visibleTop(),bottomEdge=innerHeight){
+ function locateFirstVisible(topEdge=visibleTop(),bottomEdge=innerHeight,skipLocked=null){
   for(const row of readerRows){
-   if(row.seconds>minSeconds&&isRowVisible(row,topEdge,bottomEdge))return row;
+   if(skipLocked&&skipLocked.has(row.key))continue;
+   if(isRowVisible(row,topEdge,bottomEdge))return row;
   }
   return null;
  }
@@ -307,7 +314,7 @@ export function createTimeMarkUI(c){
   const elapsed=c.elapsed()/1000;
   const isReset=!!timer.active&&!timer.running&&!(timer.elapsedMs>0);
   if(isReset){
-   if(session.frozen||session.hasActiveRun||session.lastElapsed>0||session.frozenElapsed>0)clearSession(session);
+   if(session.locked.size||session.seenBelowTop.size||session.frozen||session.hasActiveRun||session.lastElapsed>0)clearSession(session);
    current=null;selected=null;
    if(!visible)return;
    for(const row of readerRows)neutral(row);
@@ -316,48 +323,59 @@ export function createTimeMarkUI(c){
    return;
   }
   if(timer.running){
-   if(session.frozen||(timer.sessionStartedAt&&session.sessionId&&timer.sessionStartedAt!==session.sessionId)||(!session.hasActiveRun&&elapsed<1)){
+   if(session.frozen||(timer.sessionStartedAt&&session.sessionId&&timer.sessionStartedAt!==session.sessionId)||(!session.hasActiveRun&&session.locked.size>0&&elapsed<1)){
     clearSession(session);
    }
    if(!session.sessionId)session.sessionId=timer.sessionStartedAt||Date.now();
    session.hasActiveRun=true;session.frozen=false;session.lastElapsed=elapsed;
    if(!visible)return;
-   selected=locateFirstVisible(elapsed);
+   const topEdge=visibleTop(),bottomEdge=innerHeight;
    for(const row of readerRows){
-    if(row.seconds<=elapsed)paintRow(row,reachedSnap(row.seconds),{locked:true});
-    else if(row===selected)paintRow(row,snapshot(row.seconds,elapsed));
-    else neutral(row);
+    if(session.locked.has(row.key)){paintRow(row,session.locked.get(row.key),{locked:true});continue;}
+    if(!row.badge.isConnected)continue;
+    const rect=rowRect(row),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;
+    if(lineBottom>=topEdge)session.seenBelowTop.add(row.key);
+    else if(row===current||session.seenBelowTop.has(row.key)){
+     const snap=snapshot(row.seconds,elapsed);
+     session.locked.set(row.key,snap);
+     paintRow(row,snap,{locked:true});
+    }
+   }
+   selected=locateFirstVisible(topEdge,bottomEdge,session.locked);
+   for(const row of readerRows){
+    if(!session.locked.has(row.key)&&row!==selected)neutral(row);
    }
    current=selected;session.activeKey=current?.key||null;session.activeSeconds=current?current.seconds:null;
+   if(current)paintRow(current,snapshot(current.seconds,elapsed));
    return;
   }
   if(timer.elapsedMs>0){
    session.hasActiveRun=true;session.frozen=false;session.lastElapsed=elapsed;
    if(!visible)return;
-   let pausedRow=session.activeKey?readerRows.find(r=>r.key===session.activeKey&&r.seconds>elapsed):null;
-   if(!pausedRow){
-    pausedRow=locateFirstVisible(elapsed);
+   for(const row of readerRows){
+    if(session.locked.has(row.key))paintRow(row,session.locked.get(row.key),{locked:true});
+   }
+   let pausedRow=session.activeKey?readerRows.find(r=>r.key===session.activeKey&&!session.locked.has(r.key)):null;
+   if(!pausedRow&&!session.activeKey){
+    pausedRow=locateFirstVisible(visibleTop(),innerHeight,session.locked);
     session.activeKey=pausedRow?.key||null;session.activeSeconds=pausedRow?pausedRow.seconds:null;
    }
    for(const row of readerRows){
-    if(row.seconds<=elapsed)paintRow(row,reachedSnap(row.seconds),{locked:true});
-    else if(row===pausedRow)paintRow(row,snapshot(pausedRow.seconds,elapsed));
-    else neutral(row);
+    if(!session.locked.has(row.key)&&row!==pausedRow)neutral(row);
    }
    current=pausedRow;
+   if(pausedRow)paintRow(pausedRow,snapshot(pausedRow.seconds,elapsed));
    return;
   }
   if(session.hasActiveRun){
-   session.frozen=true;session.frozenElapsed=session.lastElapsed;
-   if(session.activeKey&&session.activeSeconds!==null&&session.activeSeconds>session.frozenElapsed){
-    session.frozenActiveKey=session.activeKey;session.frozenActiveSnap=snapshot(session.activeSeconds,session.frozenElapsed);
-   }else{session.frozenActiveKey=null;session.frozenActiveSnap=null;}
-   session.hasActiveRun=false;session.activeKey=null;session.activeSeconds=null;current=null;selected=null;
+   if(session.activeKey&&!session.locked.has(session.activeKey)&&session.activeSeconds!==null){
+    session.locked.set(session.activeKey,snapshot(session.activeSeconds,session.lastElapsed));
+   }
+   session.frozen=true;session.hasActiveRun=false;session.activeKey=null;session.activeSeconds=null;current=null;selected=null;
   }
   if(!visible)return;
   for(const row of readerRows){
-   if(session.frozen&&row.seconds<=session.frozenElapsed)paintRow(row,reachedSnap(row.seconds),{locked:true});
-   else if(session.frozen&&session.frozenActiveKey===row.key&&session.frozenActiveSnap)paintRow(row,session.frozenActiveSnap,{locked:true});
+   if(session.frozen&&session.locked.has(row.key))paintRow(row,session.locked.get(row.key),{locked:true});
    else neutral(row);
   }
  }
