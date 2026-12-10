@@ -12,48 +12,46 @@ export function createTimeMarkUI(c){
  function sessionFor(doc){
   const key=docKey(doc);if(!key)return null;
   let s=recordsByDoc.get(key);
-  if(!s){s={sessionId:null,hasActiveRun:false,frozen:false,lastElapsed:0,activeKey:null,activeSeconds:null,lastPage:0,locked:new Map(),seenBelowTop:new Set()};recordsByDoc.set(key,s);}
+  if(!s){s={sessionId:null,hasActiveRun:false,frozen:false,lastElapsed:0,frozenElapsed:0,activeKey:null,activeSeconds:null,frozenActiveKey:null,frozenActiveSnap:null};recordsByDoc.set(key,s);}
   return s;
  }
  function clearSession(s){
   if(!s)return;
-  s.sessionId=null;s.hasActiveRun=false;s.frozen=false;s.lastElapsed=0;s.activeKey=null;s.activeSeconds=null;
-  s.locked.clear();s.seenBelowTop.clear();
+  s.sessionId=null;s.hasActiveRun=false;s.frozen=false;s.lastElapsed=0;s.frozenElapsed=0;
+  s.activeKey=null;s.activeSeconds=null;s.frozenActiveKey=null;s.frozenActiveSnap=null;
  }
  function snapshot(expected,elapsed){
   const safeElapsed=Math.max(0,Number(elapsed)||0),result=compareTimeMark(expected,safeElapsed),delta=Math.round(result.difference);
   const diff=result.state==='on-time'?'✓':(delta<0?'−':'+')+(Math.abs(delta)>99?Math.round(Math.abs(delta)/60)+'m':Math.abs(delta)+'s');
   return {expected,elapsed:safeElapsed,state:result.state,delta,diff,colors:timeMarkColors(result.state,result.intensity)};
  }
+ function reachedSnap(seconds){return snapshot(seconds,seconds);}
  function rowIndex(q,row){
   let at=row.position;
   if(row.attribute===TIME_MARK_ATTRIBUTE){const [,offset]=q.getLine(at);at-=offset;}
   return Math.max(0,Math.min(at,q.getLength()-1));
  }
- function neutral(row,interactive=false){
+ function neutral(row){
   put(row.badge,'timeLabel',formatTimeMark(row.seconds));
   put(row.badge,'timeState','neutral');
-  delete row.badge.dataset.timeLocked;delete row.badge.dataset.timeLive;
+  delete row.badge.dataset.timeLocked;
   row.badge.style.removeProperty('--time-background');row.badge.style.removeProperty('--time-foreground');
   row.badge.title=c.t('Tempo previsto:')+' '+formatTimeMark(row.seconds);
-  if(interactive){row.badge.removeAttribute('aria-pressed');row.badge.setAttribute('aria-label',c.t('Tempo previsto:')+' '+formatTimeMark(row.seconds));}
  }
- function paintRow(row,snap,{live=false,locked=false}={}){
+ function paintRow(row,snap,{locked=false}={}){
   put(row.badge,'timeLabel',formatTimeMark(row.seconds)+' '+snap.diff);
   put(row.badge,'timeState',snap.state);
-  if(locked){put(row.badge,'timeLocked','true');delete row.badge.dataset.timeLive;row.badge.setAttribute('aria-pressed','true');}
-  else if(live){put(row.badge,'timeLive','true');delete row.badge.dataset.timeLocked;row.badge.setAttribute('aria-pressed','false');}
-  else{delete row.badge.dataset.timeLive;delete row.badge.dataset.timeLocked;row.badge.setAttribute('aria-pressed','false');}
+  if(locked)put(row.badge,'timeLocked','true');
+  else delete row.badge.dataset.timeLocked;
   row.badge.style.setProperty('--time-background',snap.colors.background);
   row.badge.style.setProperty('--time-foreground',snap.colors.foreground);
   row.badge.title='Previsto '+formatTimeMark(row.seconds)+' · cronômetro '+formatTimeMark(Math.floor(snap.elapsed))+' · diferença '+snap.delta+' segundos';
-  row.badge.setAttribute('aria-label',(locked?c.t('Tempo registrado:'):c.t('Tempo previsto:'))+' '+formatTimeMark(row.seconds)+' '+snap.diff+(locked?'':' · '+c.t('Toque para registrar esta marca')));
  }
  function layer(parent,kind){parent.querySelector('.time-mark-layer')?.remove();const node=document.createElement('div');node.className='time-mark-layer time-mark-layer-'+kind;parent.append(node);return node;}
  function badge(container,seconds,editable){
-  const node=document.createElement(editable?'button':'button');node.className=editable?'time-mark-badge':'time-mark-badge time-mark-reader-badge';node.type='button';
-  if(editable)node.setAttribute('aria-label',c.t('Editar referência de tempo')+' '+formatTimeMark(seconds));
-  else node.setAttribute('aria-label',c.t('Tempo previsto:')+' '+formatTimeMark(seconds));
+  const node=document.createElement(editable?'button':'span');node.className=editable?'time-mark-badge':'time-mark-badge time-mark-reader-badge';
+  if(editable){node.type='button';node.setAttribute('aria-label',c.t('Editar referência de tempo')+' '+formatTimeMark(seconds));}
+  else node.setAttribute('aria-hidden','true');
   container.append(node);return node;
  }
  function showRemoval(){
@@ -250,23 +248,6 @@ export function createTimeMarkUI(c){
   while(cur&&cur.parentElement&&cur.parentElement!==root)cur=cur.parentElement;
   return cur&&cur!==root&&root.contains(cur)?cur:root;
  }
- function lockRow(session,row,elapsed){
-  const snap=snapshot(row.seconds,elapsed);
-  session.locked.set(row.key,snap);
-  return snap;
- }
- function lockByTap(row){
-  const doc=c.getActive(),session=sessionFor(doc);
-  if(!doc||!session||session.frozen||!(doc.timer?.running||doc.timer?.elapsedMs>0))return;
-  if(session.locked.has(row.key))return;
-  const elapsed=c.elapsed()/1000;
-  session.lastElapsed=elapsed;
-  const snap=lockRow(session,row,elapsed);
-  paintRow(row,snap,{locked:true,live:false});
-  if(current===row)current=null;
-  if(session.activeKey===row.key){session.activeKey=null;session.activeSeconds=null;}
-  tick();
- }
  function readerRender(){
   const root=$('#readerText'),parent=root?.closest('.reader-paper');if(!root||!parent)return;
   if(observedReader!==root){readerObserver?.disconnect();observedReader=root;readerObserver=new ResizeObserver(schedule);readerObserver.observe(root);}
@@ -275,14 +256,7 @@ export function createTimeMarkUI(c){
   root.querySelectorAll('.has-time-mark-after').forEach(el=>el.classList.remove('has-time-mark-after'));
   root.querySelectorAll('.has-time-mark-inside').forEach(el=>el.classList.remove('has-time-mark-inside'));
   root.classList.remove('has-time-points');
-  const doc=c.getActive(),session=sessionFor(doc),page=doc?.layout==='pages'?rt.page:0;
-  if(doc?.layout==='pages'&&session){
-   if(session.hasActiveRun&&doc.timer?.running&&page>session.lastPage&&session.activeKey&&!session.locked.has(session.activeKey)&&session.activeSeconds!==null){
-    session.locked.set(session.activeKey,snapshot(session.activeSeconds,c.elapsed()/1000));
-    session.activeKey=null;session.activeSeconds=null;
-   }
-   session.lastPage=page;
-  }
+  const doc=c.getActive(),page=doc?.layout==='pages'?rt.page:0;
   const visible=doc?.read?.showTimeMarks!==false;
   readerRows=[];current=null;selected=null;
   if(visible){
@@ -305,8 +279,7 @@ export function createTimeMarkUI(c){
     else{host.after(rowEl);host.classList.add('has-time-mark-after');}
     for(const item of items){
      const b=badge(rowEl,item.seconds,false),row={node:item.node,badge:b,rowEl,seconds:item.seconds,key:item.key};
-     neutral(row,true);
-     b.addEventListener('click',()=>lockByTap(row));
+     neutral(row);
      readerRows.push(row);
     }
    }
@@ -315,11 +288,14 @@ export function createTimeMarkUI(c){
  }
  function visibleTop(){const topBar=document.querySelector('.reader-top');if(!topBar)return 0;const pos=globalThis.getComputedStyle?.(topBar)?.position;if(pos!=='sticky'&&pos!=='fixed')return 0;const box=topBar.getBoundingClientRect();return box.height>0&&box.bottom>0?box.bottom:0;}
  function rowRect(row){return row.badge.getBoundingClientRect();}
- function locateFirstVisible(topEdge=visibleTop(),bottomEdge=innerHeight){
+ function isRowVisible(row,topEdge=visibleTop(),bottomEdge=innerHeight){
+  if(!row.badge.isConnected)return false;
+  const rect=rowRect(row),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;
+  return lineBottom>=topEdge&&rect.top<=bottomEdge;
+ }
+ function locateFirstVisible(minSeconds=-1,topEdge=visibleTop(),bottomEdge=innerHeight){
   for(const row of readerRows){
-   if(!row.badge.isConnected)continue;
-   const rect=rowRect(row),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;
-   if(lineBottom>=topEdge&&rect.top<=bottomEdge)return row;
+   if(row.seconds>minSeconds&&isRowVisible(row,topEdge,bottomEdge))return row;
   }
   return null;
  }
@@ -331,73 +307,58 @@ export function createTimeMarkUI(c){
   const elapsed=c.elapsed()/1000;
   const isReset=!!timer.active&&!timer.running&&!(timer.elapsedMs>0);
   if(isReset){
-   if(session.locked.size||session.frozen||session.hasActiveRun||session.lastElapsed>0)clearSession(session);
+   if(session.frozen||session.hasActiveRun||session.lastElapsed>0||session.frozenElapsed>0)clearSession(session);
    current=null;selected=null;
    if(!visible)return;
-   for(const row of readerRows)neutral(row,true);
+   for(const row of readerRows)neutral(row);
    selected=locateFirstVisible();current=selected;
-   if(current)paintRow(current,snapshot(current.seconds,0),{live:false,locked:false});
+   if(current)paintRow(current,snapshot(current.seconds,0));
    return;
   }
   if(timer.running){
-   if(session.frozen||(timer.sessionStartedAt&&session.sessionId&&timer.sessionStartedAt!==session.sessionId)||(!session.hasActiveRun&&session.locked.size>0&&elapsed<1)){
+   if(session.frozen||(timer.sessionStartedAt&&session.sessionId&&timer.sessionStartedAt!==session.sessionId)||(!session.hasActiveRun&&elapsed<1)){
     clearSession(session);
    }
    if(!session.sessionId)session.sessionId=timer.sessionStartedAt||Date.now();
    session.hasActiveRun=true;session.frozen=false;session.lastElapsed=elapsed;
    if(!visible)return;
-   const topEdge=visibleTop(),bottomEdge=innerHeight;
+   selected=locateFirstVisible(elapsed);
    for(const row of readerRows){
-    if(session.locked.has(row.key)){paintRow(row,session.locked.get(row.key),{locked:true,live:false});continue;}
-    if(!row.badge.isConnected)continue;
-    const rect=rowRect(row);
-    if(rect.bottom>=topEdge)session.seenBelowTop.add(row.key);
-    else if(row===current||session.seenBelowTop.has(row.key)){
-     const snap=lockRow(session,row,elapsed);
-     paintRow(row,snap,{locked:true,live:false});
-    }
-   }
-   selected=null;
-   for(const row of readerRows){
-    if(session.locked.has(row.key)||!row.badge.isConnected)continue;
-    const rect=rowRect(row),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;
-    if(lineBottom>=topEdge&&rect.top<=bottomEdge){selected=row;break;}
-   }
-   for(const row of readerRows){
-    if(!session.locked.has(row.key)&&row!==selected)neutral(row,true);
+    if(row.seconds<=elapsed)paintRow(row,reachedSnap(row.seconds),{locked:true});
+    else if(row===selected)paintRow(row,snapshot(row.seconds,elapsed));
+    else neutral(row);
    }
    current=selected;session.activeKey=current?.key||null;session.activeSeconds=current?current.seconds:null;
-   if(current)paintRow(current,snapshot(current.seconds,elapsed),{live:true,locked:false});
    return;
   }
   if(timer.elapsedMs>0){
    session.hasActiveRun=true;session.frozen=false;session.lastElapsed=elapsed;
    if(!visible)return;
-   for(const row of readerRows){
-    if(session.locked.has(row.key))paintRow(row,session.locked.get(row.key),{locked:true,live:false});
-   }
-   let pausedRow=session.activeKey?readerRows.find(r=>r.key===session.activeKey&&!session.locked.has(r.key)):null;
-   if(!pausedRow&&!session.activeKey){
-    pausedRow=readerRows.find(r=>!session.locked.has(r.key)&&r.badge.isConnected&&(()=>{const rect=rowRect(r),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;return lineBottom>=visibleTop()&&rect.top<=innerHeight;})())||null;
-    if(pausedRow){session.activeKey=pausedRow.key;session.activeSeconds=pausedRow.seconds;}
+   let pausedRow=session.activeKey?readerRows.find(r=>r.key===session.activeKey&&r.seconds>elapsed):null;
+   if(!pausedRow){
+    pausedRow=locateFirstVisible(elapsed);
+    session.activeKey=pausedRow?.key||null;session.activeSeconds=pausedRow?pausedRow.seconds:null;
    }
    for(const row of readerRows){
-    if(!session.locked.has(row.key)&&row!==pausedRow)neutral(row,true);
+    if(row.seconds<=elapsed)paintRow(row,reachedSnap(row.seconds),{locked:true});
+    else if(row===pausedRow)paintRow(row,snapshot(pausedRow.seconds,elapsed));
+    else neutral(row);
    }
    current=pausedRow;
-   if(pausedRow)paintRow(pausedRow,snapshot(pausedRow.seconds,elapsed),{live:false,locked:false});
    return;
   }
   if(session.hasActiveRun){
-   if(session.activeKey&&!session.locked.has(session.activeKey)&&session.activeSeconds!==null){
-    session.locked.set(session.activeKey,snapshot(session.activeSeconds,session.lastElapsed));
-   }
-   session.frozen=true;session.hasActiveRun=false;session.activeKey=null;session.activeSeconds=null;current=null;selected=null;
+   session.frozen=true;session.frozenElapsed=session.lastElapsed;
+   if(session.activeKey&&session.activeSeconds!==null&&session.activeSeconds>session.frozenElapsed){
+    session.frozenActiveKey=session.activeKey;session.frozenActiveSnap=snapshot(session.activeSeconds,session.frozenElapsed);
+   }else{session.frozenActiveKey=null;session.frozenActiveSnap=null;}
+   session.hasActiveRun=false;session.activeKey=null;session.activeSeconds=null;current=null;selected=null;
   }
   if(!visible)return;
   for(const row of readerRows){
-   if(session.frozen&&session.locked.has(row.key))paintRow(row,session.locked.get(row.key),{locked:true,live:false});
-   else neutral(row,true);
+   if(session.frozen&&row.seconds<=session.frozenElapsed)paintRow(row,reachedSnap(row.seconds),{locked:true});
+   else if(session.frozen&&session.frozenActiveKey===row.key&&session.frozenActiveSnap)paintRow(row,session.frozenActiveSnap,{locked:true});
+   else neutral(row);
   }
  }
  window.addEventListener('scroll',()=>{if(rt.view!=='reader'||scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;tick();});},{passive:true});
