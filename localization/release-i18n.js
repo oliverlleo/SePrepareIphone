@@ -29,6 +29,8 @@ const rows=[
  ['Tempo marcado:','Marked time:','Tiempo marcado:','記録した時間:'],
  ['Tempo até esta linha:','Time up to this line:','Tiempo hasta esta línea:','この行までの時間:'],
  ['Tempo previsto:','Expected time:','Tiempo previsto:','予定時間:'],
+ ['Tempo registrado:','Recorded time:','Tiempo registrado:','記録された時間:'],
+ ['Toque para registrar esta marca','Tap to record this mark','Toca para registrar esta marca','タップしてこの目安を記録'],
  ['Remover','Remove','Quitar','削除'],
  ['Informe minutos e segundos válidos.','Enter valid minutes and seconds.','Ingresa minutos y segundos válidos.','正しい分と秒を入力してください。'],
  ['O tempo informado é muito grande.','The entered time is too large.','El tiempo ingresado es demasiado grande.','入力した時間が大きすぎます。'],
