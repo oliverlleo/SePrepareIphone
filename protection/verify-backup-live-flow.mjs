@@ -7,12 +7,40 @@ import {backupStateHash} from './drive-backup-state.js';
 const checks=[];async function check(name,fn){await fn();checks.push(name);console.log('PASS '+name);}
 const change=(f,value)=>{const state=clone(f.getState());state.speeches[0].delta={ops:[{insert:value+'\n'}]};captureContentVersion(state.speeches[0]);f.setState(state);return state;};
 async function prepared(){const f=fixture();change(f,'1');await f.action('connect');await f.action('auto-read','false');await f.send();f.advance(10000);return f;}
-function uiFor(f){
+function uiFor(f,view='settings'){
  globalThis.window=f.win;globalThis.document=f.doc;f.doc.documentElement={lang:'pt-BR'};f.doc.querySelectorAll=()=>[];
- let modal=null,restores=0;const rt={view:'settings',modal:null},shell={classList:{add(){}}};
- const ui=createDriveUI({native:{...f.drive,driveTakeOffer:()=>false},rt,$:s=>s==='.modal'?shell:s==='.modal-backdrop'?(modal?shell:null):null,icon:String,btn:(action,label)=>`<button data-action="${action}">${label}</button>`,esc:String,openModal:(title,body,footer)=>modal={title,body,footer},closeModal:()=>{modal=null;rt.modal=null;},toast:()=>{},readable:()=>true,getState:f.getState,persist:()=>{f.drive.driveLocalSaved('user',JSON.stringify(f.getState()));return true;},commitRestore:state=>{restores++;f.setState(state);f.drive.driveLocalSaved('manual-restore',JSON.stringify(state));return true;}});
- ui.start();ui.handle('drive-settings');return {ui,rt,modal:()=>modal,restores:()=>restores};
+ let modal=null,restores=0;const notices=[],rt={view,modal:null},shell={classList:{add(){}}};
+ const ui=createDriveUI({native:{...f.drive,driveTakeOffer:()=>false},rt,$:s=>s==='.modal'?shell:s==='.modal-backdrop'?(modal?shell:null):null,icon:String,btn:(action,label)=>`<button data-action="${action}">${label}</button>`,esc:String,openModal:(title,body,footer)=>modal={title,body,footer},closeModal:()=>{modal=null;rt.modal=null;},toast:message=>notices.push(message),readable:()=>true,getState:f.getState,persist:()=>{f.drive.driveLocalSaved('user',JSON.stringify(f.getState()));return true;},commitRestore:state=>{restores++;f.setState(state);f.drive.driveLocalSaved('manual-restore',JSON.stringify(state));return true;}});
+ ui.start();if(view==='settings')ui.handle('drive-settings');return {ui,rt,notices,modal:()=>modal,restores:()=>restores};
 }
+await check('No editor, falhas temporárias não cobrem o texto e a próxima tentativa envia a última edição',async()=>{
+ const f=await prepared();
+ try{
+  const h=uiFor(f,'editor'),before=f.status().lastConfirmedHash;
+  change(f,'12');await f.save();f.faults.lists=1;f.faults.uploads=1;
+  for(const delay of [10000,20000]){
+   const result=await f.run();
+   assert.equal(result.errorCode,'network');assert(result.status.error);
+   assert(result.status.backupPending);assert.equal(result.status.lastConfirmedHash,before);
+   assert.equal(result.status.backupRetryAt,f.now()+delay);
+   assert.deepEqual(h.notices,[]);assert.equal(h.modal(),null);f.advance(delay);
+  }
+  change(f,'123');await f.save();await f.run();
+  assert.equal(f.status().backupPending,false);assert.equal(f.status().error,'');
+  assert.equal(JSON.parse(JSON.parse(f.contents.get(f.remote[0].id)).state).speeches[0].delta.ops[0].insert,'123\n');
+ }finally{f.dispose();}
+});
+await check('O editor mantém o aviso de ação manual e de falha que exige intervenção',async()=>{
+ const f=await prepared();
+ try{
+  const h=uiFor(f,'editor');
+  f.faults.lists=1;const manual=await f.action('prepare-backup');
+  assert.equal(manual.errorCode,'network');assert.deepEqual(h.notices,[manual.error]);
+  change(f,'12');await f.save();f.faults.quota=true;const blocked=await f.run();
+  assert.equal(blocked.errorCode,'quota');assert(blocked.status.backupBlocked);
+  assert.deepEqual(h.notices,[manual.error,blocked.error]);
+ }finally{f.dispose();}
+});
 await check('Abrir e sair sem edição não gera envio; alteração real gera backup automático',async()=>{
  const f=await prepared();try{const before=f.uploads();await f.drive.driveLocalSaved('user',JSON.stringify(f.getState()));await f.run();assert.equal(f.uploads(),before);change(f,'12');await f.drive.driveLocalSaved('user',JSON.stringify(f.getState()));assert.equal(f.status().backupPending,true);assert([...f.scheduled.values()].some(item=>item.delay===0));await f.run();assert.equal(f.uploads(),before+1);const raw=JSON.parse(f.contents.get(f.remote[0].id)).state;assert.equal(JSON.parse(raw).speeches[0].delta.ops[0].insert,'12\n');assert.equal(f.status().backupPending,false);}finally{f.dispose();}
 });

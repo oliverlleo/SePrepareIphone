@@ -262,7 +262,9 @@ export function createDriveUI(c){
    driveMetric(data.errorCode==='cancelled'||saved?.empty||saved?.unchanged?'cancelado':data.error||data.kind==='connect'&&!info.connected||data.kind==='backup-confirm'&&!saved?'erro':'sucesso',data.kind==='connect'?'autorizacao':undefined);driveMetric=null;
   }
   if(data.kind==='progress'){if(rt.modal==='drive-settings'&&activeAction!=='check')settings();return;}
-  if(data.error&&data.errorCode!=='cancelled'&&data.errorCode!=='busy'&&data.kind!=='check'&&rt.modal!=='drive-settings')toast(data.error);
+  // A nuvem já indica a falha. Não cobrir o texto a cada nova tentativa agendada.
+  const retryInEditor=rt.view==='editor'&&data.kind==='automatic'&&data.status?.backupRetryAt>0&&!data.status.backupBlocked;
+  if(data.error&&!retryInEditor&&data.errorCode!=='cancelled'&&data.errorCode!=='busy'&&data.kind!=='check'&&rt.modal!=='drive-settings')toast(data.error);
   if(data.payload?.state&&data.payload.automatic)pending=data.payload;
   if(['drive-settings','drive-offer'].includes(rt.modal))settings();
   const authReady=wasWaitingAuth&&info.connected&&info.autoRead&&!info.needsAuthorization&&!info.authorizationPending&&!info.authorizationLoading&&!info.needsReconnect;
