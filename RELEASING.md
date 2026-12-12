@@ -1,3 +1,9 @@
+# Atualização do editor — shell 20261212.1
+
+No editor normal e no expandido, uma falha temporária do backup automático com nova tentativa agendada deixa o texto livre. O indicador do Drive no cabeçalho mostra o estado do backup. Toque nele para ver os detalhes. Se o cabeçalho estiver recolhido, volte ao início do texto e puxe para baixo.
+
+As falhas de salvamento local, os avisos que exigem intervenção e as respostas a ações manuais mantêm o comportamento anterior. A correção em `protection/drive-ui.js` preserva os intervalos de envio e a confirmação de cada cópia. O teste `protection/verify-backup-live-flow.mjs` cobre falhas consecutivas, recuperação com a última edição, envio manual e falta de espaço no Drive.
+
 # Atualização shell 20261125.2
 
 Corrige o logotipo do cabeçalho do guia público de instalação (`apple-install-guide.js`) para usar `branding/logo-light.png` sobre o fundo claro (`#fffefa`).
