@@ -16,6 +16,13 @@ export function timeLineEnd(q,index){
 }
 export const TIME_MARK_TOLERANCE=15;
 export const TIME_MARK_GRADIENT=105;
+export const DEFAULT_READING_LINE=35;
+export const MIN_READING_LINE=12;
+export const MAX_READING_LINE=85;
+export function clampReadingLine(value){
+ const n=Number(value);
+ return Number.isFinite(n)?Math.round(Math.max(MIN_READING_LINE,Math.min(MAX_READING_LINE,n))):DEFAULT_READING_LINE;
+}
 export function parseTimeMark(value){
  if(typeof value!=='string'||!/^\d{1,6}(?:@[A-Za-z0-9_-]{1,80})?$/.test(value))return null;
  const seconds=Number(value.split('@')[0]);
@@ -33,14 +40,16 @@ export function formatTimeMark(seconds){
 }
 export function compareTimeMark(expected,elapsed,tolerance=TIME_MARK_TOLERANCE){
  if(![expected,elapsed,tolerance].every(Number.isFinite)||expected<0||elapsed<0||tolerance<0)throw Error('Tempo inválido.');
- const difference=elapsed-expected;
- if(Math.abs(difference)<=tolerance)return {state:'on-time',difference,intensity:0};
- return {state:difference<0?'early':'late',difference,intensity:Math.min(1,(Math.abs(difference)-tolerance)/TIME_MARK_GRADIENT)};
+ const difference=elapsed-expected,remaining=expected-elapsed;
+ if(remaining<0)return {state:'late',difference,remaining,intensity:Math.min(1,Math.abs(remaining)/TIME_MARK_GRADIENT)};
+ if(remaining<=tolerance)return {state:'near',difference,remaining,intensity:tolerance>0?Math.min(1,Math.max(0,1-remaining/tolerance)):1};
+ return {state:'early',difference,remaining,intensity:Math.min(1,(remaining-tolerance)/TIME_MARK_GRADIENT)};
 }
 export function timeMarkColors(state,intensity){
  const amount=Math.max(0,Math.min(1,intensity));
  const blend=(a,b)=>'#'+a.map((value,i)=>Math.round(value+(b[i]-value)*amount).toString(16).padStart(2,'0')).join('');
  if(state==='early')return {background:blend([220,239,224],[167,219,181]),foreground:'#143d22'};
+ if(state==='near')return {background:blend([254,240,208],[244,162,65]),foreground:'#3d1f00'};
  if(state==='late'){
   const background=blend([252,219,215],[123,27,28]);
   const luminance=hex=>{const c=hex.match(/[a-f0-9]{2}/gi).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return c[0]*.2126+c[1]*.7152+c[2]*.0722;};

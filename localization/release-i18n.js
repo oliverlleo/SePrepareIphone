@@ -35,7 +35,13 @@ const rows=[
  ['Informe minutos e segundos válidos.','Enter valid minutes and seconds.','Ingresa minutos y segundos válidos.','正しい分と秒を入力してください。'],
  ['O tempo informado é muito grande.','The entered time is too large.','El tiempo ingresado es demasiado grande.','入力した時間が大きすぎます。'],
  ['Posicione o cursor no texto para marcar o tempo.','Place the cursor in the text to mark time.','Coloca el cursor en el texto para marcar el tiempo.','時間を記録する位置にカーソルを置いてください。'],
- ['A estimativa ultrapassa o limite de tempo da marcação.','The estimate exceeds the time mark limit.','La estimación supera el límite de tiempo de la marca.','目安の時間が記録の上限を超えています。']
+ ['A estimativa ultrapassa o limite de tempo da marcação.','The estimate exceeds the time mark limit.','La estimación supera el límite de tiempo de la marca.','目安の時間が記録の上限を超えています。'],
+ ['Altura da leitura','Reading height','Altura de lectura','読み位置の高さ'],
+ ['Ajustar altura da leitura','Adjust reading height','Ajustar altura de lectura','読み位置を調整'],
+ ['Padrão','Default','Predeterminado','標準'],
+ ['Define em qual altura da tela o Marcar tempo registra cada marca.','Sets the screen height where Time mark records each marker.','Define a qué altura de la pantalla Marcar tiempo registra cada marca.','時間マークが記録される画面の高さを設定します。'],
+ ['Arraste a barra até a altura onde seus olhos leem.','Drag the bar to the height where your eyes read.','Arrastra la barra hasta la altura donde leen tus ojos.','目線の高さまでバーをドラッグしてください。'],
+ ['Altura da leitura salva.','Reading height saved.','Altura de lectura guardada.','読み位置を保存しました。']
 ];
 export const extraCatalogs=Object.fromEntries(['en','es','ja'].map((locale,index)=>[locale,Object.fromEntries(rows.map(row=>[row[0],row[index+1]]))]));
 

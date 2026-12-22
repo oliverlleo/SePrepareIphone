@@ -10,7 +10,20 @@
 .reader-text li>.time-mark-row{margin:calc(3px / var(--zoom,1)) 0 calc(2px / var(--zoom,1))}
 .reader-text .time-mark-reader-badge{position:relative;right:auto;top:auto;width:auto;min-width:0;display:inline-flex;align-items:center;justify-content:center;padding:calc(3px / var(--zoom,1)) calc(8px / var(--zoom,1));border:0;border-radius:999px;background:var(--soft);color:color-mix(in srgb,var(--ink) 78%,var(--muted));font-family:Inter,Arial,sans-serif;font-size:inherit;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:center;transition:background-color .15s,color .15s}
 .time-mark-badge[data-time-state="on-time"],.reader-text .time-mark-reader-badge[data-time-state="on-time"]{background:#dcebdc;color:#234d2c}
-.time-mark-badge[data-time-state="early"],.time-mark-badge[data-time-state="late"],.reader-text .time-mark-reader-badge[data-time-state="early"],.reader-text .time-mark-reader-badge[data-time-state="late"]{background:var(--time-background);color:var(--time-foreground)}
+.time-mark-badge[data-time-state="early"],.time-mark-badge[data-time-state="near"],.time-mark-badge[data-time-state="late"],.reader-text .time-mark-reader-badge[data-time-state="early"],.reader-text .time-mark-reader-badge[data-time-state="near"],.reader-text .time-mark-reader-badge[data-time-state="late"]{background:var(--time-background);color:var(--time-foreground)}
+.time-mark-reading-field{gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.time-mark-reading-field .help{margin:0;font-size:11px;line-height:1.45;color:var(--muted)}
+.reading-line-calibrating #timerDock,.reading-line-calibrating .focus-exit{display:none!important}
+.reading-line-overlay{position:fixed;inset:0;z-index:80;pointer-events:none}
+.reading-line-bar{position:fixed;left:0;right:0;top:35%;transform:translateY(-50%);height:44px;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;cursor:ns-resize;user-select:none;-webkit-user-select:none}
+.reading-line-bar::before{content:"";position:absolute;left:0;right:0;top:50%;height:2px;margin-top:-1px;background:var(--copper);box-shadow:0 0 0 2px color-mix(in srgb,var(--paper) 75%,transparent)}
+.reading-line-handle{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:999px;border:2px solid var(--copper);background:var(--paper);color:var(--ink);font:600 12px/1.2 Inter,Arial,sans-serif;font-variant-numeric:tabular-nums;box-shadow:0 4px 18px #00000030;white-space:nowrap}
+.reading-line-handle svg{width:16px;height:16px;color:var(--copper)}
+.reading-line-actions{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(440px,calc(100vw - 24px));display:grid;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:16px;background:var(--paper);color:var(--ink);box-shadow:0 10px 32px #00000038;pointer-events:auto}
+.reading-line-actions p{margin:0;font-size:12px;line-height:1.4;color:var(--muted);text-align:center}
+.reading-line-buttons{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+.reading-line-buttons .btn{flex:1 1 84px;min-height:42px;padding:8px 10px;font-size:12px}
+@media(max-width:359px){.reading-line-actions{width:calc(100vw - 16px);padding:10px}.reading-line-buttons{gap:6px}.reading-line-buttons .btn{padding:8px 6px;font-size:11px}}
 @media print{.reader-text .time-mark-row{break-inside:avoid;break-before:avoid}}
 #timeMarkSelection button{color:var(--copper);font-size:11px;min-height:36px;background:transparent}
 /* Keep timing and rhythm first and visible across Android/tablet layouts. */
