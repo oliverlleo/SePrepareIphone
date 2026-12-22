@@ -1,29 +1,41 @@
-import {TIME_MARK_ATTRIBUTE,TIME_POINT_ATTRIBUTE,TIME_MARK_TOLERANCE,parseTimeMark,timeMarkValue,formatTimeMark,compareTimeMark,timeMarks,timeMarkColors,timeLineEnd,previousTimeMark} from './time-mark-core.js';
+import {TIME_MARK_ATTRIBUTE,TIME_POINT_ATTRIBUTE,TIME_MARK_TOLERANCE,DEFAULT_READING_LINE,MIN_READING_LINE,MAX_READING_LINE,clampReadingLine,parseTimeMark,timeMarkValue,formatTimeMark,compareTimeMark,timeMarks,timeMarkColors,timeLineEnd,previousTimeMark} from './time-mark-core.js';
 import {estimateRhythms} from './rhythm-core.js';
 export function createTimeMarkUI(c){
  const {$,rt}=c;
- let editorLayer=null,readerRows=[],selected=null,current=null,chosen=null,boundQ=null,observer=null,readerObserver=null,observedReader=null,frame=0,scrollFrame=0,modalCtx=null,pendingApply=false,switching=false,pressTimer=0,pressOrigin=null,suppressClick=false;
+ let editorLayer=null,readerRows=[],selected=null,current=null,chosen=null,boundQ=null,observer=null,readerObserver=null,observedReader=null,frame=0,scrollFrame=0,modalCtx=null,pendingApply=false,switching=false,pressTimer=0,pressOrigin=null,suppressClick=false,calibrator=null;
  const recordsByDoc=new Map();
  const selector='[data-speech-time-point],[data-speech-time]';
  const put=(node,key,value)=>{if(node.dataset[key]!==value)node.dataset[key]=value;};
  const escText=value=>c.esc?c.esc(value):String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
  const savedMode=()=>{const mode=c.getState()?.settings?.timeMarkMode;return mode==='rhythm'||mode==='manual'?mode:'';};
+ const readingLinePct=()=>clampReadingLine(c.getState()?.settings?.readingLinePct);
  const docKey=doc=>doc?`${doc.id}|${doc.activeVersionId||''}`:'';
  function sessionFor(doc){
   const key=docKey(doc);if(!key)return null;
   let s=recordsByDoc.get(key);
-  if(!s){s={sessionId:null,hasActiveRun:false,frozen:false,lastElapsed:0,activeKey:null,activeSeconds:null,lastPage:0,locked:new Map(),seenBelowTop:new Set(),seenBelowPass:new Set()};recordsByDoc.set(key,s);}
+  if(!s){s={sessionId:null,hasActiveRun:false,frozen:false,lastElapsed:0,activeKey:null,activeSeconds:null,lastPage:0,locked:new Map(),seenBelowTop:new Set(),seenBelowLine:new Set()};recordsByDoc.set(key,s);}
   return s;
  }
  function clearSession(s){
   if(!s)return;
   s.sessionId=null;s.hasActiveRun=false;s.frozen=false;s.lastElapsed=0;
-  s.activeKey=null;s.activeSeconds=null;s.locked.clear();s.seenBelowTop.clear();s.seenBelowPass.clear();
+  s.activeKey=null;s.activeSeconds=null;s.locked.clear();s.seenBelowTop.clear();s.seenBelowLine.clear();
+ }
+ function formatSignedSeconds(remaining){
+  if(remaining===0)return '0s';
+  const abs=Math.abs(remaining),val=abs>99?Math.round(abs/60)+'m':abs+'s';
+  return (remaining>0?'+':'−')+val;
  }
  function snapshot(expected,elapsed){
-  const safeElapsed=Math.max(0,Number(elapsed)||0),result=compareTimeMark(expected,safeElapsed),delta=Math.round(result.difference);
-  const diff=result.state==='on-time'?'✓':(delta<0?'−':'+')+(Math.abs(delta)>99?Math.round(Math.abs(delta)/60)+'m':Math.abs(delta)+'s');
-  return {expected,elapsed:safeElapsed,state:result.state,delta,diff,colors:timeMarkColors(result.state,result.intensity)};
+  const safeElapsed=Math.max(0,Number(elapsed)||0),result=compareTimeMark(expected,safeElapsed),delta=Math.round(result.difference),remaining=Math.round(result.remaining);
+  const liveDiff=formatSignedSeconds(remaining);
+  const lockedState=remaining>=0?'on-time':'late';
+  const lockedDiff=remaining>0?liveDiff+' ✓':remaining===0?'✓':liveDiff+' ✕';
+  return {
+   expected,elapsed:safeElapsed,state:result.state,delta,remaining,diff:liveDiff,
+   colors:timeMarkColors(result.state,result.intensity),
+   lockedState,lockedDiff,lockedColors:timeMarkColors(lockedState,remaining<0?result.intensity:0)
+  };
  }
  function rowIndex(q,row){
   let at=row.position;
@@ -38,12 +50,15 @@ export function createTimeMarkUI(c){
   row.badge.title=c.t('Tempo previsto:')+' '+formatTimeMark(row.seconds);
  }
  function paintRow(row,snap,{locked=false}={}){
-  put(row.badge,'timeLabel',formatTimeMark(row.seconds)+' '+snap.diff);
-  put(row.badge,'timeState',snap.state);
+  const labelDiff=locked?snap.lockedDiff:snap.diff;
+  const state=locked?snap.lockedState:snap.state;
+  const colors=locked?snap.lockedColors:snap.colors;
+  put(row.badge,'timeLabel',formatTimeMark(row.seconds)+' '+labelDiff);
+  put(row.badge,'timeState',state);
   if(locked)put(row.badge,'timeLocked','true');
   else delete row.badge.dataset.timeLocked;
-  row.badge.style.setProperty('--time-background',snap.colors.background);
-  row.badge.style.setProperty('--time-foreground',snap.colors.foreground);
+  row.badge.style.setProperty('--time-background',colors.background);
+  row.badge.style.setProperty('--time-foreground',colors.foreground);
   row.badge.title='Previsto '+formatTimeMark(row.seconds)+' · cronômetro '+formatTimeMark(Math.floor(snap.elapsed))+' · diferença '+snap.delta+' segundos';
  }
  function layer(parent,kind){parent.querySelector('.time-mark-layer')?.remove();const node=document.createElement('div');node.className='time-mark-layer time-mark-layer-'+kind;parent.append(node);return node;}
@@ -306,15 +321,87 @@ export function createTimeMarkUI(c){
   }
   return null;
  }
- function tick(){
+ function closeCalibrator({restoreFocus=true}={}){
+  if(!calibrator)return;
+  const ctx=calibrator;calibrator=null;
+  document.removeEventListener('keydown',ctx.onKey,true);
+  ctx.overlay.remove();
+  document.body.classList.remove('reading-line-calibrating');
+  if(restoreFocus){
+   rt.focus=ctx.prevFocus;
+   document.body.classList.toggle('focus-mode',ctx.prevFocus);
+  }
+ }
+ function setCalibratorPct(pct){
+  if(!calibrator)return;
+  const next=clampReadingLine(pct);
+  calibrator.pct=next;
+  calibrator.bar.style.top=next+'%';
+  calibrator.bar.setAttribute('aria-valuenow',String(next));
+  const suffix=next===DEFAULT_READING_LINE?' · '+c.t('Padrão'):'';
+  calibrator.label.textContent=`${c.t('Altura da leitura')} · ${next}%${suffix}`;
+ }
+ function openCalibrator(){
   if(rt.view!=='reader')return;
+  closeCalibrator({restoreFocus:false});
+  const prevFocus=!!rt.focus;
+  c.closeModal();
+  rt.focus=true;
+  document.body.classList.add('focus-mode','reading-line-calibrating');
+  const overlay=document.createElement('div');
+  overlay.className='reading-line-overlay';
+  overlay.innerHTML=`<div class="reading-line-bar" id="readingLineBar" role="slider" tabindex="0" aria-label="${escText(c.t('Altura da leitura'))}" aria-valuemin="${MIN_READING_LINE}" aria-valuemax="${MAX_READING_LINE}" aria-valuenow="${readingLinePct()}"><span class="reading-line-handle">${c.icon('ArrowUp')}${c.icon('ArrowDown')}<span id="readingLineBarLabel"></span></span></div><div class="reading-line-actions" role="region" aria-label="${escText(c.t('Altura da leitura'))}"><p>${escText(c.t('Arraste a barra até a altura onde seus olhos leem.'))}</p><div class="reading-line-buttons">${c.btn('time-mark-line-default',c.t('Padrão'),'RotateCcw','secondary small')}${c.btn('time-mark-line-cancel',c.t('Cancelar'),'X','secondary small')}${c.btn('time-mark-line-save',c.t('Salvar'),'Check','small')}</div></div>`;
+  document.body.append(overlay);
+  const bar=overlay.querySelector('#readingLineBar'),label=overlay.querySelector('#readingLineBarLabel');
+  let dragging=false,dragPointer=null;
+  const moveFromY=y=>{const h=Math.max(1,innerHeight);setCalibratorPct((y/h)*100);};
+  bar.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;dragging=true;dragPointer=e.pointerId;try{bar.setPointerCapture?.(e.pointerId);}catch{}moveFromY(e.clientY);e.preventDefault();});
+  bar.addEventListener('pointermove',e=>{if(!dragging||(dragPointer!==null&&e.pointerId!==undefined&&e.pointerId!==dragPointer))return;moveFromY(e.clientY);});
+  const endDrag=e=>{if(!dragging||(dragPointer!==null&&e.pointerId!==undefined&&e.pointerId!==dragPointer))return;dragging=false;dragPointer=null;try{bar.releasePointerCapture?.(e.pointerId);}catch{}};
+  bar.addEventListener('pointerup',endDrag);
+  bar.addEventListener('pointercancel',endDrag);
+  bar.addEventListener('keydown',e=>{
+   if(!calibrator)return;
+   const step=e.shiftKey?5:1;
+   if(e.key==='ArrowUp'){e.preventDefault();setCalibratorPct(calibrator.pct-step);}
+   else if(e.key==='ArrowDown'){e.preventDefault();setCalibratorPct(calibrator.pct+step);}
+   else if(e.key==='Home'){e.preventDefault();setCalibratorPct(MIN_READING_LINE);}
+   else if(e.key==='End'){e.preventDefault();setCalibratorPct(MAX_READING_LINE);}
+   else if(e.key==='Enter'){e.preventDefault();saveCalibrator();}
+  });
+  const onKey=e=>{if(e.key==='Escape'&&calibrator){e.preventDefault();closeCalibrator();}};
+  document.addEventListener('keydown',onKey,true);
+  calibrator={prevFocus,pct:readingLinePct(),overlay,bar,label,onKey};
+  setCalibratorPct(calibrator.pct);
+  bar.focus?.({preventScroll:true});
+ }
+ function saveCalibrator(){
+  if(!calibrator)return;
+  const state=c.getState();if(!state.settings)state.settings={};
+  const previous=state.settings.readingLinePct,next=clampReadingLine(calibrator.pct);
+  state.settings.readingLinePct=next;
+  if(c.persist(true)===false){
+   if(previous===undefined)delete state.settings.readingLinePct;else state.settings.readingLinePct=previous;
+   return false;
+  }
+  closeCalibrator();
+  tick();
+  c.toast(c.t('Altura da leitura salva.')+` (${next}%)`);
+  return true;
+ }
+ function readingOptions(){
+  const pct=readingLinePct(),suffix=pct===DEFAULT_READING_LINE?` (${c.t('Padrão')})`:'';
+  return `<div class="field time-mark-reading-field"><div class="range-line"><label>${escText(c.t('Altura da leitura'))}</label><output id="readingLineValue">${pct}%${escText(suffix)}</output></div><p class="help">${escText(c.t('Define em qual altura da tela o Marcar tempo registra cada marca.'))}</p>${c.btn('time-mark-adjust-line',c.t('Ajustar altura da leitura'),'SlidersHorizontal','secondary full small')}</div>`;
+ }
+ function tick(){
+  if(rt.view!=='reader'){closeCalibrator({restoreFocus:false});return;}
   const doc=c.getActive(),session=sessionFor(doc),timer=doc?.timer||{};
   if(!doc||!session)return;
   const visible=doc.read?.showTimeMarks!==false;
   const elapsed=c.elapsed()/1000;
   const isReset=!!timer.active&&!timer.running&&!(timer.elapsedMs>0);
   if(isReset){
-   if(session.locked.size||session.seenBelowTop.size||session.seenBelowPass.size||session.frozen||session.hasActiveRun||session.lastElapsed>0)clearSession(session);
+   if(session.locked.size||session.seenBelowTop.size||session.seenBelowLine.size||session.frozen||session.hasActiveRun||session.lastElapsed>0)clearSession(session);
    current=null;selected=null;
    if(!visible)return;
    for(const row of readerRows)neutral(row);
@@ -329,16 +416,16 @@ export function createTimeMarkUI(c){
    if(!session.sessionId)session.sessionId=timer.sessionStartedAt||Date.now();
    session.hasActiveRun=true;session.frozen=false;session.lastElapsed=elapsed;
    if(!visible)return;
-   const topEdge=visibleTop(),bottomEdge=innerHeight,passEdge=topEdge+Math.min(110,Math.round(bottomEdge*0.14));
+   const topEdge=visibleTop(),bottomEdge=innerHeight,readingY=topEdge+Math.max(24,Math.round((bottomEdge-topEdge)*(readingLinePct()/100)));
    for(const row of readerRows){
     if(session.locked.has(row.key)){paintRow(row,session.locked.get(row.key),{locked:true});continue;}
     if(!row.badge.isConnected)continue;
     const rect=rowRect(row),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;
-    if(lineBottom>=passEdge)session.seenBelowPass.add(row.key);
+    if(lineBottom>readingY)session.seenBelowLine.add(row.key);
     if(lineBottom>=topEdge)session.seenBelowTop.add(row.key);
+    const crossedReadingLine=lineBottom<=readingY&&session.seenBelowLine.has(row.key);
     const passedTop=lineBottom<topEdge&&(row===current||session.seenBelowTop.has(row.key));
-    const passedVisibleBand=lineBottom<passEdge&&session.seenBelowPass.has(row.key)&&elapsed>=Math.max(0,row.seconds-TIME_MARK_TOLERANCE);
-    if(passedTop||passedVisibleBand){
+    if(crossedReadingLine||passedTop){
      const snap=snapshot(row.seconds,elapsed);
      session.locked.set(row.key,snap);
      paintRow(row,snap,{locked:true});
@@ -387,6 +474,10 @@ export function createTimeMarkUI(c){
  function handle(action,id){
   switch(action){
    case 'time-mark':mark();return true;
+   case 'time-mark-adjust-line':openCalibrator();return true;
+   case 'time-mark-line-default':setCalibratorPct(DEFAULT_READING_LINE);return true;
+   case 'time-mark-line-cancel':closeCalibrator();return true;
+   case 'time-mark-line-save':saveCalibrator();return true;
    case 'time-mark-recalculate':{const ctx=capture(null);if(ctx&&ctx.end!==null)applyMarkAt(ctx,estimateAt(ctx.q,ctx.index,ctx.end),'Tempo até esta linha:');else c.toast(c.t('Posicione o cursor no texto para marcar o tempo.'));return true;}
    case 'time-mark-remove':{
     if(rt.modal==='time-mark-edit'&&modalCtx?.existingRow){const ctx=modalCtx;switching=true;c.closeModal();switching=false;modalCtx=null;pendingApply=false;removeRow(ctx.existingRow,ctx);return true;}
@@ -413,5 +504,5 @@ export function createTimeMarkUI(c){
    default:return false;
   }
  }
- return {handle,onClose,refreshEditor,refreshReader:readerRender,tick,readingOptions(){return `<label class="check-label"><input id="readTimeMarks" type="checkbox" ${c.getActive()?.read?.showTimeMarks!==false?'checked':''}>Mostrar marcações de tempo</label>`;},bindReading(){const node=$('#readTimeMarks');node?.addEventListener('change',()=>{c.getActive().read.showTimeMarks=node.checked;c.persist(true);readerRender();});}};
+ return {handle,onClose,refreshEditor,refreshReader:readerRender,tick,readingOptions,bindReading(){}};
 }
