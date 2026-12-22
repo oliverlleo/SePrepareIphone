@@ -78,7 +78,15 @@ export function validState(data){
   validateRhythmCatalog(data.settings.rhythms);
   if(data.editorDrafts!==undefined){
    if(!Array.isArray(data.editorDrafts)||data.editorDrafts.length>2000)throw Error('Rascunhos inválidos no arquivo.');
-   const drafts=new Set();for(const row of data.editorDrafts){if(!row||typeof row.speechId!=='string'||drafts.has(row.speechId)||row.document?.id!==row.speechId||data.deletionTombstones?.some(t=>t.id===row.speechId))throw Error('Rascunho inválido no arquivo.');drafts.add(row.speechId);validState({schema:1,speeches:[clone(row.document)],categories:clone(data.categories),settings:{},vocabulary:[]});}
+   const drafts=new Set(),cleaned=[];
+   for(const row of data.editorDrafts){
+    if(!row||typeof row.speechId!=='string'||drafts.has(row.speechId)||row.document?.id!==row.speechId)throw Error('Rascunho inválido no arquivo.');
+    drafts.add(row.speechId);
+    if(data.deletionTombstones?.some(t=>t.id===row.speechId))continue;
+    validState({schema:1,speeches:[clone(row.document)],categories:clone(data.categories),settings:{},vocabulary:[]});
+    cleaned.push(row);
+   }
+   data.editorDrafts=cleaned;
   }
 
   return data;

@@ -14,6 +14,29 @@ for(const [platform,folder]of [['Atual','./']]){
  await check('Importação JSON preserva ambos os rascunhos e registros de exclusão',async()=>{const a=core.clone(base),b=core.clone(base);a.editorDrafts=[draft('Local')];b.editorDrafts=[draft('Importado')];b.deletionTombstones=[{id:'apagado',removedAt:1,deletedHash:'a'.repeat(64)}];mergeImportedMetadata(a,b,new Map([['doc','doc']]),new Map(),()=> 'copy');assert.equal(a.editorDrafts.length,2);assert.equal(a.speeches.length,2);assert.equal(a.editorDrafts[1].speechId,'copy');assert.equal(a.editorDrafts[1].document.id,'copy');assert.equal(a.deletionTombstones.length,1);core.validState(a);});
  await check('Formatar e desfazer restaura SHA; histórico legítimo permanece',async()=>{const a=core.clone(base),s=a.speeches[0],before=await backup.backupStateHash(a),snap={type:s.type||'speech',title:s.title,subtitle:s.subtitle,delta:core.clone(s.delta),presenterNotes:core.clone(s.presenterNotes||[])};s.history.push({id:'auto',automaticCheckpoint:true,...snap});s.delta={ops:[{insert:'Texto confirmado.\n',attributes:{bold:true}}]};core.captureContentVersion(s);assert.notEqual(await backup.backupStateHash(a),before);s.delta=core.clone(snap.delta);pruneRedundantCheckpoints(s);core.captureContentVersion(s);assert.equal(await backup.backupStateHash(a),before);s.history.push({id:'legit',...snap});pruneRedundantCheckpoints(s);assert.equal(s.history.length,1);assert.notEqual(await backup.backupStateHash(a),before);});
  await check('JSON inválido e rascunho malformado são rejeitados',async()=>{assert.throws(()=>objectFields('{} lixo'));assert.throws(()=>arrayValues('[] lixo'));const invalid=core.clone(base);invalid.editorDrafts=[{speechId:'doc',document:{id:'other'}}];assert.throws(()=>core.validState(invalid));});
+ await check('Exclusão definitiva remove rascunho órfão e leitura/backup recuperam estado antigo conflitado',async()=>{
+  const {createDeletionLedger}=await import(new URL('sync-deletions.js',url)),{prepareFileBackup}=await import(new URL('file-backup.js',url));
+  const live=core.newSpeech();live.id='keep';live.title='Mantido';live.delta={ops:[{insert:'Texto mantido.\n'}]};core.ensureVersions(live);core.captureContentVersion(live);
+  const state=core.clone(base);state.speeches.push(live);state.editorDrafts=[draft('Rascunho na lixeira')];
+  const tracker=createDeletionLedger(state);
+  state.speeches=state.speeches.filter(s=>s.id!=='doc');
+  tracker.prepare(state,'user');tracker.commit(state);
+  assert.equal(state.deletionTombstones.length,1);assert.equal(state.deletionTombstones[0].id,'doc');
+  assert.equal(state.editorDrafts.length,0);
+  core.validState(core.clone(state));
+  const brokenLegacy=core.clone(state);brokenLegacy.editorDrafts=[draft('Rascunho órfão antigo')];
+  const healed=core.validState(core.clone(brokenLegacy));
+  assert.equal(healed.speeches.length,1);assert.equal(healed.speeches[0].id,'keep');assert.equal(healed.editorDrafts.length,0);assert.equal(healed.deletionTombstones.length,1);
+  const restoredFile=prepareFileBackup({schema:1,speeches:[],categories:[],settings:{},vocabulary:[]},brokenLegacy);
+  assert.equal(restoredFile.state.speeches.length,1);assert.equal(restoredFile.state.speeches[0].id,'keep');assert.equal((restoredFile.state.editorDrafts||[]).length,0);
+  const remoteWithDraft=core.clone(base);remoteWithDraft.speeches.push(core.clone(live));remoteWithDraft.editorDrafts=[draft('Rascunho remoto de item excluído')];
+  const plan=await drive.planDriveRestore(state,remoteWithDraft);
+  assert.equal(plan.report.conflicts.length,0);assert.equal(plan.result.state.speeches.length,1);assert.equal(plan.result.state.editorDrafts.length,0);
+  core.validState(core.clone(plan.result.state));
+  const planFromBrokenRemote=await drive.planDriveRestore({schema:1,speeches:[],categories:[],settings:{},vocabulary:[]},brokenLegacy);
+  assert.equal(planFromBrokenRemote.report.conflicts.length,0);assert.equal(planFromBrokenRemote.result.state.speeches.length,1);assert.equal(planFromBrokenRemote.result.state.editorDrafts.length,0);
+  core.validState(core.clone(planFromBrokenRemote.result.state));
+ });
  results.push({platform,checks});
 }
 fs.writeFileSync(new URL('QA-sync-drafts-1.0.64.json',import.meta.url),JSON.stringify({success:true,results},null,2));
