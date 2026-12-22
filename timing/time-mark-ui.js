@@ -1,4 +1,4 @@
-import {TIME_MARK_ATTRIBUTE,TIME_POINT_ATTRIBUTE,parseTimeMark,timeMarkValue,formatTimeMark,compareTimeMark,timeMarks,timeMarkColors,timeLineEnd,previousTimeMark} from './time-mark-core.js';
+import {TIME_MARK_ATTRIBUTE,TIME_POINT_ATTRIBUTE,TIME_MARK_TOLERANCE,parseTimeMark,timeMarkValue,formatTimeMark,compareTimeMark,timeMarks,timeMarkColors,timeLineEnd,previousTimeMark} from './time-mark-core.js';
 import {estimateRhythms} from './rhythm-core.js';
 export function createTimeMarkUI(c){
  const {$,rt}=c;
@@ -12,13 +12,13 @@ export function createTimeMarkUI(c){
  function sessionFor(doc){
   const key=docKey(doc);if(!key)return null;
   let s=recordsByDoc.get(key);
-  if(!s){s={sessionId:null,hasActiveRun:false,frozen:false,lastElapsed:0,activeKey:null,activeSeconds:null,lastPage:0,locked:new Map(),seenBelowTop:new Set()};recordsByDoc.set(key,s);}
+  if(!s){s={sessionId:null,hasActiveRun:false,frozen:false,lastElapsed:0,activeKey:null,activeSeconds:null,lastPage:0,locked:new Map(),seenBelowTop:new Set(),seenBelowPass:new Set()};recordsByDoc.set(key,s);}
   return s;
  }
  function clearSession(s){
   if(!s)return;
   s.sessionId=null;s.hasActiveRun=false;s.frozen=false;s.lastElapsed=0;
-  s.activeKey=null;s.activeSeconds=null;s.locked.clear();s.seenBelowTop.clear();
+  s.activeKey=null;s.activeSeconds=null;s.locked.clear();s.seenBelowTop.clear();s.seenBelowPass.clear();
  }
  function snapshot(expected,elapsed){
   const safeElapsed=Math.max(0,Number(elapsed)||0),result=compareTimeMark(expected,safeElapsed),delta=Math.round(result.difference);
@@ -314,7 +314,7 @@ export function createTimeMarkUI(c){
   const elapsed=c.elapsed()/1000;
   const isReset=!!timer.active&&!timer.running&&!(timer.elapsedMs>0);
   if(isReset){
-   if(session.locked.size||session.seenBelowTop.size||session.frozen||session.hasActiveRun||session.lastElapsed>0)clearSession(session);
+   if(session.locked.size||session.seenBelowTop.size||session.seenBelowPass.size||session.frozen||session.hasActiveRun||session.lastElapsed>0)clearSession(session);
    current=null;selected=null;
    if(!visible)return;
    for(const row of readerRows)neutral(row);
@@ -329,13 +329,16 @@ export function createTimeMarkUI(c){
    if(!session.sessionId)session.sessionId=timer.sessionStartedAt||Date.now();
    session.hasActiveRun=true;session.frozen=false;session.lastElapsed=elapsed;
    if(!visible)return;
-   const topEdge=visibleTop(),bottomEdge=innerHeight;
+   const topEdge=visibleTop(),bottomEdge=innerHeight,passEdge=topEdge+Math.min(110,Math.round(bottomEdge*0.14));
    for(const row of readerRows){
     if(session.locked.has(row.key)){paintRow(row,session.locked.get(row.key),{locked:true});continue;}
     if(!row.badge.isConnected)continue;
     const rect=rowRect(row),lineBottom=rect.bottom>rect.top?rect.bottom:rect.top;
+    if(lineBottom>=passEdge)session.seenBelowPass.add(row.key);
     if(lineBottom>=topEdge)session.seenBelowTop.add(row.key);
-    else if(row===current||session.seenBelowTop.has(row.key)){
+    const passedTop=lineBottom<topEdge&&(row===current||session.seenBelowTop.has(row.key));
+    const passedVisibleBand=lineBottom<passEdge&&session.seenBelowPass.has(row.key)&&elapsed>=Math.max(0,row.seconds-TIME_MARK_TOLERANCE);
+    if(passedTop||passedVisibleBand){
      const snap=snapshot(row.seconds,elapsed);
      session.locked.set(row.key,snap);
      paintRow(row,snap,{locked:true});

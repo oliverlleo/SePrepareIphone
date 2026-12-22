@@ -14,6 +14,7 @@ export function createDeletionLedger(initial,getConfirmation=()=>({})){let previ
   validateDeletionTombstones(state.deletionTombstones);const present=new Set(state.speeches.map(d=>d.id)),rows=new Map((state.deletionTombstones||[]).filter(t=>!present.has(t.id)).map(t=>[t.id,t]));
   if(!['drive','manual-restore','migration','internal'].includes(origin)){let confirmed={};try{confirmed=getConfirmation().syncDocuments||{};}catch{}for(const[id,doc]of previous)if(!present.has(id)&&!rows.has(id))rows.set(id,{id,removedAt:Date.now(),deletedHash:synchronousDocumentHash(doc),baseHash:confirmed[id]||null});}
   if(rows.size||state.deletionTombstones)state.deletionTombstones=[...rows.values()].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  if(Array.isArray(state.editorDrafts))state.editorDrafts=state.editorDrafts.filter(d=>d&&present.has(d.speechId)&&!rows.has(d.speechId));
  },commit(state){previous=new Map(state.speeches.map(d=>[d.id,d]));}};
 }
 

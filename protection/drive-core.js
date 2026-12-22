@@ -124,6 +124,7 @@ export async function mergeDriveBackup(local,raw,{manual=false,policy='both',doc
  if(draftRows.size||next.editorDrafts||incoming.editorDrafts)next.editorDrafts=[...draftRows.values()];
  const tombstones=mergeDeletionTombstones(local.deletionTombstones,incoming.deletionTombstones);if(tombstones.length||local.deletionTombstones||incoming.deletionTombstones)next.deletionTombstones=tombstones.filter(row=>!next.speeches.some(d=>d.id===row.id)||removedDocuments.includes(row.id));
  if(removedDocuments.length){const removed=new Set(removedDocuments);next.speeches=next.speeches.filter(d=>!removed.has(d.id));if(next.editorDrafts)next.editorDrafts=next.editorDrafts.filter(d=>!removed.has(d.speechId));}
+ if(Array.isArray(next.editorDrafts)){const liveIds=new Set(next.speeches.map(d=>d.id)),deadIds=new Set((next.deletionTombstones||[]).map(r=>r.id));next.editorDrafts=next.editorDrafts.filter(d=>d&&liveIds.has(d.speechId)&&!deadIds.has(d.speechId));}
  next.vocabulary=[...new Set([...next.vocabulary,...incoming.vocabulary])];if(empty)next.settings=clone(incoming.settings);
  const interviews=mergeInterviewLibraries(local.interviews,incoming.interviews,interviewBase,categoryMap);
  if(interviews!==undefined)next.interviews=interviews;
@@ -196,6 +197,7 @@ export async function planDriveRestore(local,raw,baseline=null){
  }
  const draftIds=new Set([...Object.keys(localIndex.drafts||{}),...Object.keys(remoteIndex.drafts||{})]);
  for(const id of draftIds){
+  if((!localIndex.documents[id]&&!remoteIndex.documents[id])||(documents[id]==='local'&&!localIndex.documents[id])){draftPolicies[id]='local';continue;}
   const lhs=localIndex.drafts?.[id]||null,rhs=remoteIndex.drafts?.[id]||null,oldLocal=baseline?.local?.drafts?.[id]||null,oldRemote=baseline?.remote?.drafts?.[id]||null;
   if(lhs===rhs){draftPolicies[id]='local';continue;}
   if(baseline?.local?.drafts&&baseline?.remote?.drafts){
